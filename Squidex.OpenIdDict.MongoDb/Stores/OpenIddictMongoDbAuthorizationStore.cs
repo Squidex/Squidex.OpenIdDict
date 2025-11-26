@@ -20,6 +20,19 @@ namespace OpenIddict.MongoDb;
 /// <summary>
 /// Provides methods allowing to manage the authorizations stored in a database.
 /// </summary>
+public class OpenIddictMongoDbAuthorizationStore : OpenIddictMongoDbAuthorizationStore<OpenIddictMongoDbAuthorization>
+{
+    public OpenIddictMongoDbAuthorizationStore(
+        IOpenIddictMongoDbContext context,
+        IOptionsMonitor<OpenIddictMongoDbOptions> options)
+        : base(context, options)
+    {
+    }
+}
+
+/// <summary>
+/// Provides methods allowing to manage the authorizations stored in a database.
+/// </summary>
 /// <typeparam name="TAuthorization">The type of the Authorization entity.</typeparam>
 public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAuthorizationStore<TAuthorization>
     where TAuthorization : OpenIddictMongoDbAuthorization
@@ -63,7 +76,7 @@ public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAu
         var database = await Context.GetDatabaseAsync(cancellationToken);
         var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
 
-        return await ((IMongoQueryable<TAuthorization>) query(collection.AsQueryable())).LongCountAsync(cancellationToken);
+        return await query(collection.AsQueryable()).LongCountAsync(cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -108,32 +121,46 @@ public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAu
     }
 
     /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> FindAsync(
-        string subject, string client, CancellationToken cancellationToken)
+    public virtual async IAsyncEnumerable<TAuthorization> FindAsync(
+        string? subject, string? client,
+        string? status, string? type,
+        ImmutableArray<string>? scopes, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(subject))
+        var database = await Context.GetDatabaseAsync(cancellationToken);
+        var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
+
+        IQueryable<TAuthorization> query = collection.AsQueryable();
+
+        if (!string.IsNullOrEmpty(subject))
         {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0198), nameof(subject));
+            query = query.Where(authorization => authorization.Subject == subject);
         }
 
-        if (string.IsNullOrEmpty(client))
+        if (!string.IsNullOrEmpty(client))
         {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0124), nameof(client));
+            query = query.Where(authorization => authorization.ApplicationId == client);
         }
 
-        return ExecuteAsync(cancellationToken);
-
-        async IAsyncEnumerable<TAuthorization> ExecuteAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+        if (!string.IsNullOrEmpty(status))
         {
-            var database = await Context.GetDatabaseAsync(cancellationToken);
-            var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
+            query = query.Where(authorization => authorization.Status == status);
+        }
 
-            await foreach (var authorization in collection.Find(authorization =>
-                authorization.Subject == subject &&
-                authorization.ApplicationId == client).ToAsyncEnumerable(cancellationToken))
-            {
-                yield return authorization;
-            }
+        if (!string.IsNullOrEmpty(type))
+        {
+            query = query.Where(authorization => authorization.Type == type);
+        }
+
+        if (scopes is ImmutableArray<string> values)
+        {
+            // Note: Enumerable.All() is deliberately used without the extension method syntax to ensure
+            // ImmutableArrayExtensions.All() (which is not supported by MongoDB) is not used instead.
+            query = query.Where(authorization => Enumerable.All(values, scope => authorization.Scopes!.Contains(scope)));
+        }
+
+        await foreach (var authorization in query.ToAsyncEnumerable(cancellationToken))
+        {
+            yield return authorization;
         }
     }
 
@@ -356,7 +383,7 @@ public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAu
         var database = await Context.GetDatabaseAsync(cancellationToken);
         var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
 
-        return await ((IMongoQueryable<TResult>) query(collection.AsQueryable(), state)).FirstOrDefaultAsync(cancellationToken);
+        return await query(collection.AsQueryable(), state).FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -481,7 +508,7 @@ public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAu
         var database = await Context.GetDatabaseAsync(cancellationToken);
         var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
 
-        var query = (IMongoQueryable<TAuthorization>) collection.AsQueryable().OrderBy(authorization => authorization.Id);
+        var query = (IQueryable<TAuthorization>)collection.AsQueryable().OrderBy(authorization => authorization.Id);
 
         if (offset.HasValue)
         {
@@ -552,6 +579,77 @@ public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAu
         }
 
         return result;
+    }
+
+    /// <inheritdoc/>
+    public virtual async ValueTask<long> RevokeAsync(string? subject, string? client, string? status, string? type, CancellationToken cancellationToken)
+    {
+        var database = await Context.GetDatabaseAsync(cancellationToken);
+        var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
+
+        var filter = Builders<TAuthorization>.Filter.Empty;
+
+        if (!string.IsNullOrEmpty(subject))
+        {
+            filter &= Builders<TAuthorization>.Filter.Where(authorization => authorization.Subject == subject);
+        }
+
+        if (!string.IsNullOrEmpty(client))
+        {
+            filter &= Builders<TAuthorization>.Filter.Where(authorization => authorization.ApplicationId == client);
+        }
+
+        if (!string.IsNullOrEmpty(status))
+        {
+            filter &= Builders<TAuthorization>.Filter.Where(authorization => authorization.Status == status);
+        }
+
+        if (!string.IsNullOrEmpty(type))
+        {
+            filter &= Builders<TAuthorization>.Filter.Where(authorization => authorization.Type == type);
+        }
+
+        return (await collection.UpdateManyAsync(
+            filter: filter,
+            update: Builders<TAuthorization>.Update.Set(authorization => authorization.Status, Statuses.Revoked),
+            options: null,
+            cancellationToken: cancellationToken)).MatchedCount;
+    }
+
+    /// <inheritdoc/>
+    public virtual async ValueTask<long> RevokeByApplicationIdAsync(string identifier, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(identifier))
+        {
+            throw new ArgumentException(SR.GetResourceString(SR.ID0195), nameof(identifier));
+        }
+
+        var database = await Context.GetDatabaseAsync(cancellationToken);
+        var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
+
+        return (await collection.UpdateManyAsync(
+            filter: authorization => authorization.ApplicationId == identifier,
+            update: Builders<TAuthorization>.Update.Set(authorization => authorization.Status, Statuses.Revoked),
+            options: null,
+            cancellationToken: cancellationToken)).MatchedCount;
+    }
+
+    /// <inheritdoc/>
+    public virtual async ValueTask<long> RevokeBySubjectAsync(string subject, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(subject))
+        {
+            throw new ArgumentException(SR.GetResourceString(SR.ID0195), nameof(subject));
+        }
+
+        var database = await Context.GetDatabaseAsync(cancellationToken);
+        var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
+
+        return (await collection.UpdateManyAsync(
+            filter: authorization => authorization.Subject == subject,
+            update: Builders<TAuthorization>.Update.Set(authorization => authorization.Status, Statuses.Revoked),
+            options: null,
+            cancellationToken: cancellationToken)).MatchedCount;
     }
 
     /// <inheritdoc/>

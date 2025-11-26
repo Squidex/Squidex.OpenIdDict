@@ -1,8 +1,8 @@
 ﻿/*
- * Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
- * See https://github.com/openiddict/openiddict-core for more information concerning
- * the license and the contributors participating to this project.
- */
+* Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+* See https://github.com/openiddict/openiddict-core for more information concerning
+* the license and the contributors participating to this project.
+*/
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenIddict.EntityFrameworkCore;
@@ -37,14 +37,14 @@ public static class OpenIddictEntityFrameworkCoreExtensions
         builder.SetDefaultAuthorizationEntity<OpenIddictEntityFrameworkCoreAuthorization>()
                .SetDefaultTokenEntity<OpenIddictEntityFrameworkCoreToken>();
 
-        builder.ReplaceAuthorizationStoreResolver<OpenIddictEntityFrameworkCoreAuthorizationStoreResolver>()
-               .ReplaceTokenStoreResolver<OpenIddictEntityFrameworkCoreTokenStoreResolver>();
+        builder.ReplaceAuthorizationStore<OpenIddictEntityFrameworkCoreAuthorization, OpenIddictEntityFrameworkCoreAuthorizationStore>()
+               .ReplaceTokenStore<OpenIddictEntityFrameworkCoreToken, OpenIddictEntityFrameworkCoreTokenStore>();
 
-        builder.Services.TryAddSingleton<OpenIddictEntityFrameworkCoreAuthorizationStoreResolver.TypeResolutionCache>();
-        builder.Services.TryAddSingleton<OpenIddictEntityFrameworkCoreTokenStoreResolver.TypeResolutionCache>();
-
-        builder.Services.TryAddScoped(typeof(OpenIddictEntityFrameworkCoreAuthorizationStore<,,,>));
-        builder.Services.TryAddScoped(typeof(OpenIddictEntityFrameworkCoreTokenStore<,,,>));
+        // Note: a default context factory is always registered to make debugging easier when
+        // no database context type was configured by the user: the default implementation
+        // registered here is automatically replaced by the UseDbContext<TContext>() API.
+        builder.Services.TryAddScoped<IOpenIddictEntityFrameworkCoreContext>(static provider =>
+            throw new InvalidOperationException(SR.GetResourceString(SR.ID0253)));
 
         return new OpenIddictEntityFrameworkCoreBuilder(builder.Services);
     }

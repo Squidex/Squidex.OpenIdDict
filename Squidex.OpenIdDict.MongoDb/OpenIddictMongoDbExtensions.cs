@@ -38,8 +38,8 @@ public static class OpenIddictMongoDbExtensions
 
         // Note: the Mongo stores/resolvers don't depend on scoped/transient services and thus
         // can be safely registered as singleton services and shared/reused across requests.
-        builder.ReplaceAuthorizationStoreResolver<OpenIddictMongoDbAuthorizationStoreResolver>(ServiceLifetime.Singleton)
-               .ReplaceTokenStoreResolver<OpenIddictMongoDbTokenStoreResolver>(ServiceLifetime.Singleton);
+        builder.ReplaceAuthorizationStore<OpenIddictMongoDbAuthorization, OpenIddictMongoDbAuthorizationStore>(ServiceLifetime.Singleton)
+               .ReplaceTokenStore<OpenIddictMongoDbToken, OpenIddictMongoDbTokenStore>(ServiceLifetime.Singleton);
 
         builder.Services.TryAddSingleton(typeof(OpenIddictMongoDbAuthorizationStore<>));
         builder.Services.TryAddSingleton(typeof(OpenIddictMongoDbTokenStore<>));

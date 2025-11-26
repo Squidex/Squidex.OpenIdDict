@@ -1,20 +1,21 @@
 ﻿/*
- * Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
- * See https://github.com/openiddict/openiddict-core for more information concerning
- * the license and the contributors participating to this project.
- */
+* Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+* See https://github.com/openiddict/openiddict-core for more information concerning
+* the license and the contributors participating to this project.
+*/
 
-using System.Collections.Immutable;
-using System.ComponentModel;
-using System.Data;
-using System.Runtime.CompilerServices;
-using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using OpenIddict.EntityFrameworkCore.Models;
 using OpenIddict.Extensions;
+using System.Collections.Immutable;
+using System.ComponentModel;
+using System.Data;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using static OpenIddict.Abstractions.OpenIddictExceptions;
 
 namespace OpenIddict.EntityFrameworkCore;
@@ -22,15 +23,13 @@ namespace OpenIddict.EntityFrameworkCore;
 /// <summary>
 /// Provides methods allowing to manage the authorizations stored in a database.
 /// </summary>
-/// <typeparam name="TContext">The type of the Entity Framework database context.</typeparam>
-public class OpenIddictEntityFrameworkCoreAuthorizationStore<TContext> :
+public class OpenIddictEntityFrameworkCoreAuthorizationStore :
     OpenIddictEntityFrameworkCoreAuthorizationStore<OpenIddictEntityFrameworkCoreAuthorization,
-                                                    OpenIddictEntityFrameworkCoreToken, TContext, string>
-    where TContext : DbContext
+                                                    OpenIddictEntityFrameworkCoreToken, string>
 {
     public OpenIddictEntityFrameworkCoreAuthorizationStore(
         IMemoryCache cache,
-        TContext context,
+        IOpenIddictEntityFrameworkCoreContext context,
         IOptionsMonitor<OpenIddictEntityFrameworkCoreOptions> options)
         : base(cache, context, options)
     {
@@ -40,17 +39,16 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TContext> :
 /// <summary>
 /// Provides methods allowing to manage the authorizations stored in a database.
 /// </summary>
-/// <typeparam name="TContext">The type of the Entity Framework database context.</typeparam>
 /// <typeparam name="TKey">The type of the entity primary keys.</typeparam>
-public class OpenIddictEntityFrameworkCoreAuthorizationStore<TContext, TKey> :
+public class OpenIddictEntityFrameworkCoreAuthorizationStore<
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TKey> :
     OpenIddictEntityFrameworkCoreAuthorizationStore<OpenIddictEntityFrameworkCoreAuthorization<TKey>,
-                                                    OpenIddictEntityFrameworkCoreToken<TKey>, TContext, TKey>
-    where TContext : DbContext
+                                                    OpenIddictEntityFrameworkCoreToken<TKey>, TKey>
     where TKey : notnull, IEquatable<TKey>
 {
     public OpenIddictEntityFrameworkCoreAuthorizationStore(
         IMemoryCache cache,
-        TContext context,
+        IOpenIddictEntityFrameworkCoreContext context,
         IOptionsMonitor<OpenIddictEntityFrameworkCoreOptions> options)
         : base(cache, context, options)
     {
@@ -61,18 +59,20 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TContext, TKey> :
 /// Provides methods allowing to manage the authorizations stored in a database.
 /// </summary>
 /// <typeparam name="TAuthorization">The type of the Authorization entity.</typeparam>
+/// <typeparam name="TApplication">The type of the Application entity.</typeparam>
 /// <typeparam name="TToken">The type of the Token entity.</typeparam>
-/// <typeparam name="TContext">The type of the Entity Framework database context.</typeparam>
 /// <typeparam name="TKey">The type of the entity primary keys.</typeparam>
-public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TToken, TContext, TKey> : IOpenIddictAuthorizationStore<TAuthorization>
+public class OpenIddictEntityFrameworkCoreAuthorizationStore<
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TAuthorization,
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TToken,
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TKey> : IOpenIddictAuthorizationStore<TAuthorization>
     where TAuthorization : OpenIddictEntityFrameworkCoreAuthorization<TKey, TToken>
     where TToken : OpenIddictEntityFrameworkCoreToken<TKey, TAuthorization>
-    where TContext : DbContext
     where TKey : notnull, IEquatable<TKey>
 {
     public OpenIddictEntityFrameworkCoreAuthorizationStore(
         IMemoryCache cache,
-        TContext context,
+        IOpenIddictEntityFrameworkCoreContext context,
         IOptionsMonitor<OpenIddictEntityFrameworkCoreOptions> options)
     {
         Cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -88,26 +88,20 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
     /// <summary>
     /// Gets the database context associated with the current store.
     /// </summary>
-    protected TContext Context { get; }
+    protected IOpenIddictEntityFrameworkCoreContext Context { get; }
 
     /// <summary>
     /// Gets the options associated with the current store.
     /// </summary>
     protected IOptionsMonitor<OpenIddictEntityFrameworkCoreOptions> Options { get; }
 
-    /// <summary>
-    /// Gets the database set corresponding to the <typeparamref name="TAuthorization"/> entity.
-    /// </summary>
-    private DbSet<TAuthorization> Authorizations => Context.Set<TAuthorization>();
-
-    /// <summary>
-    /// Gets the database set corresponding to the <typeparamref name="TToken"/> entity.
-    /// </summary>
-    private DbSet<TToken> Tokens => Context.Set<TToken>();
-
     /// <inheritdoc/>
     public virtual async ValueTask<long> CountAsync(CancellationToken cancellationToken)
-        => await Authorizations.AsQueryable().LongCountAsync(cancellationToken);
+    {
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+        return await context.Set<TAuthorization>().LongCountAsync(cancellationToken);
+    }
 
     /// <inheritdoc/>
     public virtual async ValueTask<long> CountAsync<TResult>(Func<IQueryable<TAuthorization>, IQueryable<TResult>> query, CancellationToken cancellationToken)
@@ -117,7 +111,9 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             throw new ArgumentNullException(nameof(query));
         }
 
-        return await query(Authorizations).LongCountAsync(cancellationToken);
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+        return await query(context.Set<TAuthorization>()).LongCountAsync(cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -128,9 +124,11 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             throw new ArgumentNullException(nameof(authorization));
         }
 
-        Context.Add(authorization);
+        var context = await Context.GetDbContextAsync(cancellationToken);
 
-        await Context.SaveChangesAsync(cancellationToken);
+        context.Add(authorization);
+
+        await context.SaveChangesAsync(cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -141,37 +139,39 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             throw new ArgumentNullException(nameof(authorization));
         }
 
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
 #if SUPPORTS_BULK_DBSET_OPERATIONS
         if (!Options.CurrentValue.DisableBulkOperations)
         {
-            var strategy = Context.Database.CreateExecutionStrategy();
+            var strategy = context.Database.CreateExecutionStrategy();
             await strategy.ExecuteAsync(async () =>
             {
                 // To prevent an SQL exception from being thrown if a new associated entity is
                 // created after the existing entries have been listed, the following logic is
                 // executed in a serializable transaction, that will lock the affected tables.
-                using var transaction = await Context.CreateTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                using var transaction = await context.CreateTransactionAsync(IsolationLevel.Serializable, cancellationToken);
 
                 // Remove all the tokens associated with the authorization.
-                await (from token in Tokens.AsTracking()
+                await (from token in context.Set<TToken>().AsTracking()
                        where token.Authorization!.Id!.Equals(authorization.Id)
                        select token).ExecuteDeleteAsync(cancellationToken);
 
                 // Note: calling DbContext.SaveChangesAsync() is not necessary
                 // with bulk delete operations as they are executed immediately.
 
-                Context.Remove(authorization);
+                context.Remove(authorization);
 
                 try
                 {
-                    await Context.SaveChangesAsync(cancellationToken);
+                    await context.SaveChangesAsync(cancellationToken);
                     transaction?.Commit();
                 }
 
                 catch (DbUpdateConcurrencyException exception)
                 {
                     // Reset the state of the entity to prevents future calls to SaveChangesAsync() from failing.
-                    Context.Entry(authorization).State = EntityState.Unchanged;
+                    context.Entry(authorization).State = EntityState.Unchanged;
 
                     throw new ConcurrencyException(SR.GetResourceString(SR.ID0241), exception);
                 }
@@ -187,42 +187,45 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             // See https://github.com/openiddict/openiddict-core/issues/499 for more information.
 
             Task<List<TToken>> ListTokensAsync()
-                => (from token in Tokens.AsTracking()
-                    join element in Authorizations.AsTracking() on token.Authorization!.Id equals element.Id
+                => (from token in context.Set<TToken>().AsTracking()
+                    join element in context.Set<TAuthorization>().AsTracking() on token.Authorization!.Id equals element.Id
                     where element.Id!.Equals(authorization.Id)
                     select token).ToListAsync(cancellationToken);
 
-            var strategy = Context.Database.CreateExecutionStrategy();
+            var strategy = context.Database.CreateExecutionStrategy();
             await strategy.ExecuteAsync(async () =>
             {
                 // To prevent an SQL exception from being thrown if a new associated entity is
                 // created after the existing entries have been listed, the following logic is
                 // executed in a serializable transaction, that will lock the affected tables.
-                using var transaction = await Context.CreateTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                using var transaction = await context.CreateTransactionAsync(IsolationLevel.Serializable, cancellationToken);
 
                 // Remove all the tokens associated with the authorization.
                 var tokens = await ListTokensAsync();
                 foreach (var token in tokens)
                 {
-                    Context.Remove(token);
+                    context.Remove(token);
                 }
 
-                Context.Remove(authorization);
+                context.Remove(authorization);
 
                 try
                 {
-                    await Context.SaveChangesAsync(cancellationToken);
-                    transaction?.Commit();
+                    await context.SaveChangesAsync(cancellationToken);
+                    if (transaction != null)
+                    {
+                        await transaction.CommitAsync(cancellationToken);
+                    }
                 }
 
                 catch (DbUpdateConcurrencyException exception)
                 {
                     // Reset the state of the entity to prevents future calls to SaveChangesAsync() from failing.
-                    Context.Entry(authorization).State = EntityState.Unchanged;
+                    context.Entry(authorization).State = EntityState.Unchanged;
 
                     foreach (var token in tokens)
                     {
-                        Context.Entry(token).State = EntityState.Unchanged;
+                        context.Entry(token).State = EntityState.Unchanged;
                     }
 
                     throw new ConcurrencyException(SR.GetResourceString(SR.ID0241), exception);
@@ -232,192 +235,116 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
     }
 
     /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> FindAsync(
-        string subject, string client, CancellationToken cancellationToken)
+    public virtual async IAsyncEnumerable<TAuthorization> FindAsync(
+        string? subject, string? client,
+        string? status, string? type,
+        ImmutableArray<string>? scopes, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(subject))
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+        IQueryable<TAuthorization> query = context.Set<TAuthorization>().AsTracking();
+
+        if (!string.IsNullOrEmpty(subject))
         {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0198), nameof(subject));
+            query = query.Where(authorization => authorization.Subject == subject);
         }
 
-        if (string.IsNullOrEmpty(client))
+        if (!string.IsNullOrEmpty(client))
         {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0124), nameof(client));
+            query = query.Where(authorization => authorization.ApplicationId == client);
         }
 
-        var key = ConvertIdentifierFromString(client);
+        if (!string.IsNullOrEmpty(status))
+        {
+            query = query.Where(authorization => authorization.Status == status);
+        }
 
-        return (from authorization in Authorizations.AsTracking()
-                where authorization.Subject == subject &&
-                      authorization.ApplicationId == client
-                select authorization).AsAsyncEnumerable(cancellationToken);
+        if (!string.IsNullOrEmpty(type))
+        {
+            query = query.Where(authorization => authorization.Type == type);
+        }
+
+        await foreach (var authorization in query.AsAsyncEnumerable(cancellationToken))
+        {
+            if (scopes is null || (await GetScopesAsync(authorization, cancellationToken))
+                .ToHashSet(StringComparer.Ordinal)
+                .IsSupersetOf(scopes))
+            {
+                yield return authorization;
+            }
+        }
     }
 
     /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> FindAsync(
-        string subject, string client,
-        string status, CancellationToken cancellationToken)
+    public virtual IAsyncEnumerable<TAuthorization> FindByApplicationIdAsync(string identifier, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(subject))
+        if (string.IsNullOrEmpty(identifier))
         {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0198), nameof(subject));
-        }
-
-        if (string.IsNullOrEmpty(client))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0124), nameof(client));
-        }
-
-        if (string.IsNullOrEmpty(status))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0199), nameof(status));
-        }
-
-        return (from authorization in Authorizations.AsTracking()
-                where authorization.Subject == subject && 
-                      authorization.Status == status &&
-                      authorization.ApplicationId == client
-                select authorization).AsAsyncEnumerable(cancellationToken);
-    }
-
-    /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> FindAsync(
-        string subject, string client,
-        string status, string type, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrEmpty(subject))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0198), nameof(subject));
-        }
-
-        if (string.IsNullOrEmpty(client))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0124), nameof(client));
-        }
-
-        if (string.IsNullOrEmpty(status))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0199), nameof(status));
-        }
-
-        if (string.IsNullOrEmpty(type))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0200), nameof(type));
-        }
-
-        return (from authorization in Authorizations.AsTracking()
-                where authorization.Subject == subject &&
-                      authorization.Status == status &&
-                      authorization.Type == type &&
-                      authorization.ApplicationId == client
-                select authorization).AsAsyncEnumerable(cancellationToken);
-    }
-
-    /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> FindAsync(
-        string subject, string client,
-        string status, string type,
-        ImmutableArray<string> scopes, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrEmpty(subject))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0198), nameof(subject));
-        }
-
-        if (string.IsNullOrEmpty(client))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0124), nameof(client));
-        }
-
-        if (string.IsNullOrEmpty(status))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0199), nameof(status));
-        }
-
-        if (string.IsNullOrEmpty(type))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0200), nameof(type));
+            throw new ArgumentException(SR.GetResourceString(SR.ID0195), nameof(identifier));
         }
 
         return ExecuteAsync(cancellationToken);
 
         async IAsyncEnumerable<TAuthorization> ExecuteAsync([EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            var authorizations = (from authorization in Authorizations.AsTracking()
-                                  where authorization.Subject == subject &&
-                                        authorization.Status == status &&
-                                        authorization.Type == type &&
-                                        authorization.ApplicationId == client
-                                  select authorization).AsAsyncEnumerable(cancellationToken);
+            var context = await Context.GetDbContextAsync(cancellationToken);
 
-            await foreach (var authorization in authorizations)
+            await foreach (var authorization in
+                (from authorization in context.Set<TAuthorization>().AsTracking()
+                 where authorization.ApplicationId == identifier
+                 select authorization).AsAsyncEnumerable(cancellationToken))
             {
-                if ((await GetScopesAsync(authorization, cancellationToken))
-                    .ToHashSet(StringComparer.Ordinal)
-                    .IsSupersetOf(scopes))
-                {
-                    yield return authorization;
-                }
+                yield return authorization;
             }
         }
     }
 
     /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> FindByApplicationIdAsync(
-        string identifier, CancellationToken cancellationToken)
+    public virtual async ValueTask<TAuthorization?> FindByIdAsync(string identifier, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(identifier))
         {
             throw new ArgumentException(SR.GetResourceString(SR.ID0195), nameof(identifier));
         }
 
-        // Note: due to a bug in Entity Framework Core's query visitor, the authorizations can't be
-        // filtered using authorization.Application.Id.Equals(key). To work around this issue,
-        // this method is overridden to use an explicit join before applying the equality check.
-        // See https://github.com/openiddict/openiddict-core/issues/499 for more information.
-
+        var context = await Context.GetDbContextAsync(cancellationToken);
         var key = ConvertIdentifierFromString(identifier);
 
-        return (from authorization in Authorizations.AsTracking()
-                where authorization.ApplicationId.Equals(identifier)
-                select authorization).AsAsyncEnumerable(cancellationToken);
-    }
-
-    /// <inheritdoc/>
-    public virtual ValueTask<TAuthorization?> FindByIdAsync(string identifier, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrEmpty(identifier))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0195), nameof(identifier));
-        }
-
-        var key = ConvertIdentifierFromString(identifier);
-
-        return GetTrackedEntity() is TAuthorization authorization ? new(authorization) : new(QueryAsync());
+        return GetTrackedEntity() is TAuthorization authorization ? authorization : await QueryAsync();
 
         TAuthorization? GetTrackedEntity() =>
-            (from entry in Context.ChangeTracker.Entries<TAuthorization>()
+            (from entry in context.ChangeTracker.Entries<TAuthorization>()
              where entry.Entity.Id is TKey identifier && identifier.Equals(key)
              select entry.Entity).FirstOrDefault();
 
         Task<TAuthorization?> QueryAsync() =>
-            (from authorization in Authorizations.AsTracking()
+            (from authorization in context.Set<TAuthorization>().AsTracking()
              where authorization.Id!.Equals(key)
              select authorization).FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> FindBySubjectAsync(
-        string subject, CancellationToken cancellationToken)
+    public virtual IAsyncEnumerable<TAuthorization> FindBySubjectAsync(string subject, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(subject))
         {
             throw new ArgumentException(SR.GetResourceString(SR.ID0198), nameof(subject));
         }
 
-        return (from authorization in Authorizations.AsTracking()
-                where authorization.Subject == subject
-                select authorization).AsAsyncEnumerable(cancellationToken);
+        return ExecuteAsync(cancellationToken);
+
+        async IAsyncEnumerable<TAuthorization> ExecuteAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            var context = await Context.GetDbContextAsync(cancellationToken);
+
+            await foreach (var authorization in
+                (from authorization in context.Set<TAuthorization>().AsTracking()
+                 where authorization.Subject == subject
+                 select authorization).AsAsyncEnumerable(cancellationToken))
+            {
+                yield return authorization;
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -441,8 +368,10 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             throw new ArgumentNullException(nameof(query));
         }
 
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
         return await query(
-            Authorizations
+            context.Set<TAuthorization>()
                           .AsTracking(), state).FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -518,7 +447,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
 
         if (string.IsNullOrEmpty(authorization.Scopes))
         {
-            return new(ImmutableArray<string>.Empty);
+            return new([]);
         }
 
         // Note: parsing the stringified scopes is an expensive operation.
@@ -598,11 +527,14 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
     }
 
     /// <inheritdoc/>
-    public virtual IAsyncEnumerable<TAuthorization> ListAsync(int? count, int? offset, CancellationToken cancellationToken)
+    public virtual async IAsyncEnumerable<TAuthorization> ListAsync(int? count, int? offset,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var query = Authorizations
-                                  .OrderBy(authorization => authorization.Id!)
-                                  .AsTracking();
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+        var query = context.Set<TAuthorization>()
+                           .OrderBy(authorization => authorization.Id!)
+                           .AsTracking();
 
         if (offset.HasValue)
         {
@@ -614,7 +546,10 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             query = query.Take(count.Value);
         }
 
-        return query.AsAsyncEnumerable(cancellationToken);
+        await foreach (var authorization in query.AsAsyncEnumerable(cancellationToken))
+        {
+            yield return authorization;
+        }
     }
 
     /// <inheritdoc/>
@@ -627,14 +562,26 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             throw new ArgumentNullException(nameof(query));
         }
 
-        return query(
-            Authorizations
-                          .AsTracking(), state).AsAsyncEnumerable(cancellationToken);
+        return ExecuteAsync(cancellationToken);
+
+        async IAsyncEnumerable<TResult> ExecuteAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            var context = await Context.GetDbContextAsync(cancellationToken);
+
+            await foreach (var authorization in query(
+                context.Set<TAuthorization>()
+                       .AsTracking(), state).AsAsyncEnumerable(cancellationToken))
+            {
+                yield return authorization;
+            }
+        }
     }
 
     /// <inheritdoc/>
     public virtual async ValueTask<long> PruneAsync(DateTimeOffset threshold, CancellationToken cancellationToken)
     {
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
         List<Exception>? exceptions = null;
 
         var result = 0L;
@@ -657,10 +604,10 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
                 try
                 {
                     var count = await
-                        (from authorization in Authorizations
+                        (from authorization in context.Set<TAuthorization>()
                          where authorization.CreationDate < date
-                         where authorization.Status != Statuses.Valid ||
-                              (authorization.Type == AuthorizationTypes.AdHoc && !authorization.Tokens.Any())
+                         where authorization.Status != Statuses.Valid || authorization.Type == AuthorizationTypes.AdHoc
+                         where !authorization.Tokens.Any()
                          orderby authorization.Id
                          select authorization).Take(1_000).ExecuteDeleteAsync(cancellationToken);
 
@@ -685,20 +632,20 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             else
 #endif
             {
-                var strategy = Context.Database.CreateExecutionStrategy();
+                var strategy = context.Database.CreateExecutionStrategy();
                 var count = await strategy.ExecuteAsync(async () =>
                 {
                     // To prevent concurrency exceptions from being thrown if an entry is modified
                     // after it was retrieved from the database, the following logic is executed in
                     // a repeatable read transaction, that will put a lock on the retrieved entries
                     // and thus prevent them from being concurrently modified outside this block.
-                    using var transaction = await Context.CreateTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+                    using var transaction = await context.CreateTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
 
                     var authorizations = await
-                        (from authorization in Authorizations.Include(authorization => authorization.Tokens).AsTracking()
+                        (from authorization in context.Set<TAuthorization>().Include(authorization => authorization.Tokens).AsTracking()
                          where authorization.CreationDate < date
-                         where authorization.Status != Statuses.Valid ||
-                              (authorization.Type == AuthorizationTypes.AdHoc && !authorization.Tokens.Any())
+                         where authorization.Status != Statuses.Valid || authorization.Type == AuthorizationTypes.AdHoc
+                         where !authorization.Tokens.Any()
                          orderby authorization.Id
                          select authorization).Take(1_000).ToListAsync(cancellationToken);
 
@@ -708,12 +655,15 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
                         // from the database since the transaction level is deliberately limited to
                         // repeatable read instead of serializable for performance reasons). In this
                         // case, the operation will fail, which is considered an acceptable risk.
-                        Context.RemoveRange(authorizations);
+                        context.RemoveRange(authorizations);
 
                         try
                         {
-                            await Context.SaveChangesAsync(cancellationToken);
-                            transaction?.Commit();
+                            await context.SaveChangesAsync(cancellationToken);
+                            if (transaction != null)
+                            {
+                                await transaction.CommitAsync(cancellationToken);
+                            }
                         }
 
                         catch (Exception exception) when (!OpenIddictHelpers.IsFatal(exception))
@@ -744,6 +694,213 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
     }
 
     /// <inheritdoc/>
+    public virtual async ValueTask<long> RevokeAsync(string? subject, string? client, string? status, string? type, CancellationToken cancellationToken)
+    {
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+        IQueryable<TAuthorization> query = Options.CurrentValue.DisableBulkOperations ?
+            context.Set<TAuthorization>().AsTracking() :
+            context.Set<TAuthorization>();
+
+        if (!string.IsNullOrEmpty(subject))
+        {
+            query = query.Where(authorization => authorization.Subject == subject);
+        }
+
+        if (!string.IsNullOrEmpty(client))
+        {
+            query = query.Where(authorization => authorization.ApplicationId == client);
+        }
+
+        if (!string.IsNullOrEmpty(status))
+        {
+            query = query.Where(authorization => authorization.Status == status);
+        }
+
+        if (!string.IsNullOrEmpty(type))
+        {
+            query = query.Where(authorization => authorization.Type == type);
+        }
+
+#if SUPPORTS_BULK_DBSET_OPERATIONS
+        if (!Options.CurrentValue.DisableBulkOperations)
+        {
+            return await query.ExecuteUpdateAsync(entity => entity.SetProperty(
+                authorization => authorization.Status, Statuses.Revoked), cancellationToken);
+
+            // Note: calling DbContext.SaveChangesAsync() is not necessary
+            // with bulk update operations as they are executed immediately.
+        }
+#endif
+        List<Exception>? exceptions = null;
+
+        var result = 0L;
+
+        // Note: due to a bug in Entity Framework Core's query visitor, the authorizations
+        // can't be filtered using authorization.Application.Id.Equals(key). To work around
+        // this issue, this query uses use an explicit join to apply the equality check.
+        //
+        // See https://github.com/openiddict/openiddict-core/issues/499 for more information.
+
+        foreach (var authorization in await query.ToListAsync(cancellationToken))
+        {
+            authorization.Status = Statuses.Revoked;
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+
+            catch (Exception exception) when (!OpenIddictHelpers.IsFatal(exception))
+            {
+                // Reset the state of the entity to prevents future calls to SaveChangesAsync() from failing.
+                context.Entry(authorization).State = EntityState.Unchanged;
+
+                exceptions ??= [];
+                exceptions.Add(exception);
+
+                continue;
+            }
+
+            result++;
+        }
+
+        if (exceptions is not null)
+        {
+            throw new AggregateException(SR.GetResourceString(SR.ID0249), exceptions);
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public virtual async ValueTask<long> RevokeByApplicationIdAsync(string identifier, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(identifier))
+        {
+            throw new ArgumentException(SR.GetResourceString(SR.ID0195), nameof(identifier));
+        }
+
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+#if SUPPORTS_BULK_DBSET_OPERATIONS
+        if (!Options.CurrentValue.DisableBulkOperations)
+        {
+            return await (
+                from authorization in context.Set<TAuthorization>()
+                where authorization.Application!.Id!.Equals(key)
+                select authorization).ExecuteUpdateAsync(entity => entity.SetProperty(
+                    authorization => authorization.Status, Statuses.Revoked), cancellationToken);
+
+            // Note: calling DbContext.SaveChangesAsync() is not necessary
+            // with bulk update operations as they are executed immediately.
+        }
+#endif
+        List<Exception>? exceptions = null;
+
+        var result = 0L;
+
+        // Note: due to a bug in Entity Framework Core's query visitor, the authorizations
+        // can't be filtered using authorization.Application.Id.Equals(key). To work around
+        // this issue, this query uses use an explicit join to apply the equality check.
+        //
+        // See https://github.com/openiddict/openiddict-core/issues/499 for more information.
+
+        foreach (var authorization in await (from authorization in context.Set<TAuthorization>().AsTracking()
+                                             where authorization.ApplicationId == identifier
+                                             select authorization).ToListAsync(cancellationToken))
+        {
+            authorization.Status = Statuses.Revoked;
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+
+            catch (Exception exception) when (!OpenIddictHelpers.IsFatal(exception))
+            {
+                // Reset the state of the entity to prevents future calls to SaveChangesAsync() from failing.
+                context.Entry(authorization).State = EntityState.Unchanged;
+
+                exceptions ??= [];
+                exceptions.Add(exception);
+
+                continue;
+            }
+
+            result++;
+        }
+
+        if (exceptions is not null)
+        {
+            throw new AggregateException(SR.GetResourceString(SR.ID0249), exceptions);
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc/>
+    public virtual async ValueTask<long> RevokeBySubjectAsync(string subject, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(subject))
+        {
+            throw new ArgumentException(SR.GetResourceString(SR.ID0195), nameof(subject));
+        }
+
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+#if SUPPORTS_BULK_DBSET_OPERATIONS
+        if (!Options.CurrentValue.DisableBulkOperations)
+        {
+            return await (
+                from authorization in context.Set<TAuthorization>()
+                where authorization.Subject == subject
+                select authorization).ExecuteUpdateAsync(entity => entity.SetProperty(
+                    authorization => authorization.Status, Statuses.Revoked), cancellationToken);
+
+            // Note: calling DbContext.SaveChangesAsync() is not necessary
+            // with bulk update operations as they are executed immediately.
+        }
+#endif
+        List<Exception>? exceptions = null;
+
+        var result = 0L;
+
+        foreach (var authorization in await (from authorization in context.Set<TAuthorization>()
+                                                                          .AsTracking()
+                                             where authorization.Subject == subject
+                                             select authorization).ToListAsync(cancellationToken))
+        {
+            authorization.Status = Statuses.Revoked;
+
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+
+            catch (Exception exception) when (!OpenIddictHelpers.IsFatal(exception))
+            {
+                // Reset the state of the entity to prevents future calls to SaveChangesAsync() from failing.
+                context.Entry(authorization).State = EntityState.Unchanged;
+
+                exceptions ??= [];
+                exceptions.Add(exception);
+
+                continue;
+            }
+
+            result++;
+        }
+
+        if (exceptions is not null)
+        {
+            throw new AggregateException(SR.GetResourceString(SR.ID0249), exceptions);
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc/>
     public virtual ValueTask SetApplicationIdAsync(TAuthorization authorization,
         string? identifier, CancellationToken cancellationToken)
     {
@@ -752,16 +909,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             throw new ArgumentNullException(nameof(authorization));
         }
 
-        if (!string.IsNullOrEmpty(identifier))
-        {
-            authorization.ApplicationId = identifier;
-        }
-
-        else
-        {
-            authorization.ApplicationId = string.Empty;
-        }
-
+        authorization.ApplicationId = identifier;
         return default;
     }
 
@@ -776,7 +924,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
 
         authorization.CreationDate = date?.UtcDateTime;
 
-        return default;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
@@ -792,7 +940,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
         {
             authorization.Properties = null;
 
-            return default;
+            return ValueTask.CompletedTask;
         }
 
         using var stream = new MemoryStream();
@@ -815,7 +963,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
 
         authorization.Properties = Encoding.UTF8.GetString(stream.ToArray());
 
-        return default;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
@@ -831,7 +979,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
         {
             authorization.Scopes = null;
 
-            return default;
+            return ValueTask.CompletedTask;
         }
 
         using var stream = new MemoryStream();
@@ -853,7 +1001,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
 
         authorization.Scopes = Encoding.UTF8.GetString(stream.ToArray());
 
-        return default;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
@@ -867,7 +1015,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
 
         authorization.Status = status;
 
-        return default;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
@@ -881,7 +1029,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
 
         authorization.Subject = subject;
 
-        return default;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
@@ -895,7 +1043,7 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
 
         authorization.Type = type;
 
-        return default;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
@@ -906,23 +1054,25 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             throw new ArgumentNullException(nameof(authorization));
         }
 
-        Context.Attach(authorization);
+        var context = await Context.GetDbContextAsync(cancellationToken);
+
+        context.Attach(authorization);
 
         // Generate a new concurrency token and attach it
         // to the authorization before persisting the changes.
         authorization.ConcurrencyToken = Guid.NewGuid().ToString();
 
-        Context.Update(authorization);
+        context.Update(authorization);
 
         try
         {
-            await Context.SaveChangesAsync(cancellationToken);
+            await context.SaveChangesAsync(cancellationToken);
         }
 
         catch (DbUpdateConcurrencyException exception)
         {
             // Reset the state of the entity to prevents future calls to SaveChangesAsync() from failing.
-            Context.Entry(authorization).State = EntityState.Unchanged;
+            context.Entry(authorization).State = EntityState.Unchanged;
 
             throw new ConcurrencyException(SR.GetResourceString(SR.ID0241), exception);
         }
@@ -940,7 +1090,23 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             return default;
         }
 
-        return (TKey?) TypeDescriptor.GetConverter(typeof(TKey)).ConvertFromInvariantString(identifier);
+        // Optimization: if the key is a string, directly return it as-is.
+        if (typeof(TKey) == typeof(string))
+        {
+            return (TKey?)(object?)identifier;
+        }
+
+        else
+        {
+            var converter =
+#if SUPPORTS_TYPE_DESCRIPTOR_TYPE_REGISTRATION
+                TypeDescriptor.GetConverterFromRegisteredType(typeof(TKey));
+#else
+                TypeDescriptor.GetConverter(typeof(TKey));
+#endif
+
+            return (TKey?)converter.ConvertFromInvariantString(identifier);
+        }
     }
 
     /// <summary>
@@ -955,6 +1121,22 @@ public class OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TTo
             return null;
         }
 
-        return TypeDescriptor.GetConverter(typeof(TKey)).ConvertToInvariantString(identifier);
+        // Optimization: if the key is a string, directly return it as-is.
+        if (identifier is string value)
+        {
+            return value;
+        }
+
+        else
+        {
+            var converter =
+#if SUPPORTS_TYPE_DESCRIPTOR_TYPE_REGISTRATION
+                TypeDescriptor.GetConverterFromRegisteredType(typeof(TKey));
+#else
+                TypeDescriptor.GetConverter(typeof(TKey));
+#endif
+
+            return converter.ConvertToInvariantString(identifier);
+        }
     }
 }

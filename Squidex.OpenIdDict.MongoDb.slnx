@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+  </Folder>
+  <Project Path="Squidex.OpenIdDict.EntityFramework/Squidex.OpenIdDict.EntityFramework.csproj" />
+  <Project Path="Squidex.OpenIdDict.MongoDb/Squidex.OpenIdDict.MongoDb.csproj" />
+</Solution>

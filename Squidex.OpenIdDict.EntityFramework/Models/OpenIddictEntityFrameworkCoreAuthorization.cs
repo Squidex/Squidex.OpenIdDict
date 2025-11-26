@@ -40,7 +40,7 @@ public class OpenIddictEntityFrameworkCoreAuthorization<TKey, TToken>
     /// <summary>
     /// Gets or sets the application associated with the current authorization.
     /// </summary>
-    public virtual string ApplicationId { get; set; } = string.Empty;
+    public virtual string? ApplicationId { get; set; } = string.Empty;
     
     /// <summary>
     /// Gets or sets the concurrency token.

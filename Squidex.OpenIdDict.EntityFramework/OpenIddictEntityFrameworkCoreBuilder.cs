@@ -1,10 +1,12 @@
 ﻿/*
- * Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
- * See https://github.com/openiddict/openiddict-core for more information concerning
- * the license and the contributors participating to this project.
- */
+* Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+* See https://github.com/openiddict/openiddict-core for more information concerning
+* the license and the contributors participating to this project.
+*/
 
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using OpenIddict.Core;
 using OpenIddict.EntityFrameworkCore;
 using OpenIddict.EntityFrameworkCore.Models;
@@ -62,7 +64,8 @@ public sealed class OpenIddictEntityFrameworkCoreBuilder
     /// Entity Framework Core entities, with the specified key type.
     /// </summary>
     /// <returns>The <see cref="OpenIddictEntityFrameworkCoreBuilder"/> instance.</returns>
-    public OpenIddictEntityFrameworkCoreBuilder ReplaceDefaultEntities<TKey>()
+    public OpenIddictEntityFrameworkCoreBuilder ReplaceDefaultEntities<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TKey>()
         where TKey : notnull, IEquatable<TKey>
         => ReplaceDefaultEntities<OpenIddictEntityFrameworkCoreAuthorization<TKey>,
                                   OpenIddictEntityFrameworkCoreToken<TKey>, TKey>();
@@ -72,16 +75,32 @@ public sealed class OpenIddictEntityFrameworkCoreBuilder
     /// from the default OpenIddict Entity Framework Core entities.
     /// </summary>
     /// <returns>The <see cref="OpenIddictEntityFrameworkCoreBuilder"/> instance.</returns>
-    public OpenIddictEntityFrameworkCoreBuilder ReplaceDefaultEntities<TAuthorization, TToken, TKey>()
+    public OpenIddictEntityFrameworkCoreBuilder ReplaceDefaultEntities<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TAuthorization,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TToken,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TKey>()
         where TAuthorization : OpenIddictEntityFrameworkCoreAuthorization<TKey, TToken>
         where TToken : OpenIddictEntityFrameworkCoreToken<TKey, TAuthorization>
         where TKey : notnull, IEquatable<TKey>
     {
-        Services.Configure<OpenIddictCoreOptions>(options =>
+#if SUPPORTS_TYPE_DESCRIPTOR_TYPE_REGISTRATION
+        // If the specified key type isn't a string (which is special-cased by the stores to avoid having to resolve
+        // a TypeDescriptor instance) and the platform supports type registration, register the key type to ensure the
+        // TypeDescriptor associated with that type will be preserved by the IL Linker and can be resolved at runtime.
+        if (typeof(TKey) != typeof(string))
         {
-            options.DefaultAuthorizationType = typeof(TAuthorization);
-            options.DefaultTokenType = typeof(TToken);
-        });
+            TypeDescriptor.RegisterType<TKey>();
+        }
+#endif
+        Services.Replace(ServiceDescriptor.Scoped<IOpenIddictAuthorizationManager>(static provider =>
+            provider.GetRequiredService<OpenIddictAuthorizationManager<TAuthorization>>()));
+        Services.Replace(ServiceDescriptor.Scoped<IOpenIddictTokenManager>(static provider =>
+            provider.GetRequiredService<OpenIddictTokenManager<TToken>>()));
+
+        Services.Replace(ServiceDescriptor.Scoped<IOpenIddictAuthorizationStore<TAuthorization>,
+            OpenIddictEntityFrameworkCoreAuthorizationStore<TAuthorization, TToken, TKey>>());
+        Services.Replace(ServiceDescriptor.Scoped<IOpenIddictTokenStore<TToken>,
+            OpenIddictEntityFrameworkCoreTokenStore<TToken, TAuthorization, TKey>>());
 
         return this;
     }
@@ -91,28 +110,12 @@ public sealed class OpenIddictEntityFrameworkCoreBuilder
     /// </summary>
     /// <typeparam name="TContext">The type of the <see cref="DbContext"/> used by OpenIddict.</typeparam>
     /// <returns>The <see cref="OpenIddictEntityFrameworkCoreBuilder"/> instance.</returns>
-    public OpenIddictEntityFrameworkCoreBuilder UseDbContext<TContext>()
-        where TContext : DbContext
-        => UseDbContext(typeof(TContext));
-
-    /// <summary>
-    /// Configures the OpenIddict Entity Framework Core stores to use the specified database context type.
-    /// </summary>
-    /// <param name="type">The type of the <see cref="DbContext"/> used by OpenIddict.</param>
-    /// <returns>The <see cref="OpenIddictEntityFrameworkCoreBuilder"/> instance.</returns>
-    public OpenIddictEntityFrameworkCoreBuilder UseDbContext(Type type)
+    public OpenIddictEntityFrameworkCoreBuilder UseDbContext<TContext>() where TContext : DbContext
     {
-        if (type is null)
-        {
-            throw new ArgumentNullException(nameof(type));
-        }
+        Services.Replace(ServiceDescriptor.Scoped<
+            IOpenIddictEntityFrameworkCoreContext, OpenIddictEntityFrameworkCoreContext<TContext>>());
 
-        if (!typeof(DbContext).IsAssignableFrom(type))
-        {
-            throw new ArgumentException(SR.GetResourceString(SR.ID0232), nameof(type));
-        }
-
-        return Configure(options => options.DbContextType = type);
+        return this;
     }
 
     /// <inheritdoc/>
