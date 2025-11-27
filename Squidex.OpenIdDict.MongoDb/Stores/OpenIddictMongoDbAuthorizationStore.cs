@@ -528,24 +528,39 @@ public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAu
     {
         var database = await Context.GetDatabaseAsync(cancellationToken);
         var collection = database.GetCollection<TAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
+        var tokensCollection = database.GetCollection<OpenIddictMongoDbToken>(Options.CurrentValue.TokensCollectionName);
 
         var result = 0L;
+        var candidateAuthorizations = await collection
+            .Find(x => x.CreationDate < threshold.UtcDateTime && (x.Status != Statuses.Valid || x.Type == AuthorizationTypes.AdHoc))
+            .Project(a => new { a.Id, a.Type, a.Status })
+            .ToListAsync(cancellationToken);
 
-        // Note: directly deleting the resulting set of an aggregate query is not supported by MongoDB.
-        // To work around this limitation, the authorization identifiers are stored in an intermediate
-        // list and delete requests are sent to remove the documents corresponding to these identifiers.
+        var identifiers = new HashSet<string>();
 
-        var identifiers =
-            await (from authorization in collection.AsQueryable()
-                   join token in database.GetCollection<OpenIddictMongoDbToken>(Options.CurrentValue.TokensCollectionName).AsQueryable()
-                              on authorization.Id equals token.AuthorizationId into tokens
-                   where authorization.CreationDate < threshold.UtcDateTime
-                   where authorization.Status != Statuses.Valid ||
-                        (authorization.Type == AuthorizationTypes.AdHoc && !tokens.Any())
-                   select authorization.Id).ToListAsync(cancellationToken);
+        foreach (var auth in candidateAuthorizations)
+        {
+            // If status is not Valid, it can be pruned regardless of type
+            if (auth.Status != Statuses.Valid)
+            {
+                identifiers.Add(auth.Id);
+            }
+            // If it's AdHoc with Valid status, check if it has any tokens
+            else if (auth.Type == AuthorizationTypes.AdHoc)
+            {
+                var hasTokens = await tokensCollection
+                    .Find(t => t.AuthorizationId == auth.Id)
+                    .Limit(1)
+                    .AnyAsync(cancellationToken);
 
-        // Note: to avoid generating delete requests with very large filters, a buffer is used here and the
-        // maximum number of elements that can be removed by a single call to PruneAsync() is deliberately limited.
+                if (!hasTokens)
+                {
+                    identifiers.Add(auth.Id);
+                }
+            }
+        }
+
+        // Delete in batches
         foreach (var buffer in identifiers.Take(1_000_000).Buffer(1_000))
         {
             result += (await collection.DeleteManyAsync(authorization => buffer.Contains(authorization.Id), cancellationToken)).DeletedCount;

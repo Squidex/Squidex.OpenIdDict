@@ -564,25 +564,50 @@ public class OpenIddictMongoDbTokenStore<TToken> : IOpenIddictTokenStore<TToken>
     {
         var database = await Context.GetDatabaseAsync(cancellationToken);
         var collection = database.GetCollection<TToken>(Options.CurrentValue.TokensCollectionName);
-
+        var authorizationsCollection = database.GetCollection<OpenIddictMongoDbAuthorization>(Options.CurrentValue.AuthorizationsCollectionName);
         var result = 0L;
 
-        // Note: directly deleting the resulting set of an aggregate query is not supported by MongoDB.
-        // To work around this limitation, the token identifiers are stored in an intermediate list
-        // and delete requests are sent to remove the documents corresponding to these identifiers.
+        var now = DateTime.UtcNow;
 
-        var identifiers =
-            await (from token in collection.AsQueryable()
-                   join authorization in database.GetCollection<OpenIddictMongoDbAuthorization>(Options.CurrentValue.AuthorizationsCollectionName).AsQueryable()
-                                      on token.AuthorizationId equals authorization.Id into authorizations
-                   where token.CreationDate < threshold.UtcDateTime
-                   where (token.Status != Statuses.Inactive && token.Status != Statuses.Valid) ||
-                          token.ExpirationDate < DateTime.UtcNow ||
-                          authorizations.Any(authorization => authorization.Status != Statuses.Valid)
-                   select token.Id).ToListAsync(cancellationToken);
+        // Fetch tokens that are old enough and might need pruning
+        var candidateTokens = await collection
+            .Find(x => x.CreationDate < threshold.UtcDateTime &&
+                       (x.Status != Statuses.Inactive && x.Status != Statuses.Valid ||
+                        x.ExpirationDate < now ||
+                        x.AuthorizationId != null))
+            .Project(t => new { t.Id, t.Status, t.ExpirationDate, t.AuthorizationId })
+            .ToListAsync(cancellationToken);
 
-        // Note: to avoid generating delete requests with very large filters, a buffer is used here and the
-        // maximum number of elements that can be removed by a single call to PruneAsync() is deliberately limited.
+        var identifiers = new HashSet<string>();
+
+        foreach (var token in candidateTokens)
+        {
+            // If status is not Inactive or Valid, it can be pruned
+            if (token.Status != Statuses.Inactive && token.Status != Statuses.Valid)
+            {
+                identifiers.Add(token.Id);
+            }
+            // If token is expired, it can be pruned
+            else if (token.ExpirationDate < now)
+            {
+                identifiers.Add(token.Id);
+            }
+            // If token has an authorization, check if the authorization is invalid
+            else if (token.AuthorizationId != null)
+            {
+                var authorization = await authorizationsCollection
+                    .Find(a => a.Id == token.AuthorizationId)
+                    .Project(a => new { a.Status })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (authorization != null && authorization.Status != Statuses.Valid)
+                {
+                    identifiers.Add(token.Id);
+                }
+            }
+        }
+
+        // Delete in batches
         foreach (var buffer in identifiers.Take(1_000_000).Buffer(1_000))
         {
             result += (await collection.DeleteManyAsync(token => buffer.Contains(token.Id), cancellationToken)).DeletedCount;
