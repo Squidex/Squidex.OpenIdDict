@@ -87,6 +87,11 @@ public class OpenIddictMongoDbTokenStore<
             throw new ArgumentNullException(nameof(token));
         }
 
+        if (string.IsNullOrEmpty(token.Id))
+        {
+            token.Id = Guid.NewGuid().ToString();
+        }
+
         var database = await Context.GetDatabaseAsync(cancellationToken);
         var collection = database.GetCollection<TToken>(Options.CurrentValue.TokensCollectionName);
 

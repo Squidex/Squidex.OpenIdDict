@@ -86,6 +86,7 @@ public class OpenIddictMongoDbAuthorizationStore<TAuthorization> : IOpenIddictAu
         {
             throw new ArgumentNullException(nameof(authorization));
         }
+
         if (string.IsNullOrEmpty(authorization.Id))
         {
             authorization.Id = Guid.NewGuid().ToString();
