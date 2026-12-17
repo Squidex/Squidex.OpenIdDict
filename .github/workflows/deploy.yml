@@ -11,12 +11,16 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-        
+
+    permissions:
+      contents: read
+      id-token: write
+
     steps:
-    - uses: actions/checkout@v4.2.2
- 
+    - uses: actions/checkout@v5
+
     - name: setup dotnet
-      uses: actions/setup-dotnet@v4.2.0
+      uses: actions/setup-dotnet@v5
       with:
         dotnet-version: 10.0.x
 
@@ -28,6 +32,14 @@ jobs:
       run: |
         dotnet pack -c Release
 
-    - name: publish
+    - name: publish_login
+      id: publish_login
+      if: github.event_name == 'push'
+      uses: NuGet/login@v1
+      with:
+        user: ${{ secrets.NUGET_USER }}
+
+    - name: push to nuget.org
+      if: github.event_name == 'push'
       run: |
-        dotnet nuget push **/*.nupkg --source 'https://api.nuget.org/v3/index.json' --skip-duplicate -k ${{ secrets.nuget }}
+        dotnet nuget push **/*.nupkg --source 'https://api.nuget.org/v3/index.json' --skip-duplicate -k ${{ steps.publish_login.outputs.NUGET_API_KEY }}
